@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AHA Squad</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box;}
+body{margin:0;font-family:sans-serif;background:#121212;color:white;}
+#chat{display:none;flex-direction:column;height:100vh;}
+#messages{flex-grow:1;padding:10px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;scroll-behavior:smooth;}
+.message{padding:10px 15px;border-radius:20px;max-width:75%;word-wrap:break-word;position:relative;opacity:0;transform:translateY(10px);transition:all 0.3s ease;}
+.message.show{opacity:1;transform:translateY(0);}
+.self{background:#800080;color:white;align-self:flex-end;}
+.other{background:#3a79f7;color:white;align-self:flex-start;}
+.msg-user{font-size:12px;font-weight:bold;margin-bottom:3px;}
+.msg-time{font-size:10px;color:#ccc;position:absolute;bottom:3px;right:10px;}
+.msg-status{font-size:12px;color:#ccc;position:absolute;bottom:3px;left:10px;}
+.reactions-div{margin-top:5px;}
+#inputArea{display:flex;gap:5px;padding:10px;background:#1f1f1f;}
+#msgInput{flex-grow:1;border-radius:20px;padding-left:15px;background:#2a2a2a;color:white;border:none;}
+button{padding:10px 20px;border:none;border-radius:20px;cursor:pointer;}
+.attachBtn{background:#444;color:white;border-radius:50%;padding:10px;}
+</style>
+</head>
+<body>
+
+<div id="chat">
+  <div id="messages"></div>
+  <div id="inputArea">
+    <button class="attachBtn" onclick="document.getElementById('fileInput').click()">📎</button>
+    <input type="file" id="fileInput" style="display:none" onchange="uploadFile(event)">
+    <input type="text" id="msgInput" placeholder="پیام خود را بنویسید...">
+    <button onclick="sendMessage()">ارسال</button>
+  </div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-storage.js"></script>
+
+<script>
+// Firebase Config (جایگزین کن با پروژه خودت)
+const firebaseConfig = {
+  apiKey: "YOUR-API-KEY",
+  authDomain: "YOUR-PROJECT.firebaseapp.com",
+  databaseURL: "https://YOUR-PROJECT.firebaseio.com",
+  projectId: "YOUR-PROJECT",
+  storageBucket: "YOUR-PROJECT.appspot.com",
+  messagingSenderId: "YOUR-SENDER-ID",
+  appId: "YOUR-APP-ID"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+const storage = firebase.storage();
+
+// کاربران
+const users = { "55":"hamed", "77":"aboulhasan", "11":"amirreza admin", "22":"ChatGPT" };
+let currentUserId=null, currentUserName=null;
+
+// تاریخ امروز
+function todayString(){ 
+  const d = new Date();
+  return d.getFullYear()+"-"+(d.getMonth()+1).toString().padStart(2,"0")+"-"+d.getDate().toString().padStart(2,"0");
+}
+
+// Daily auth
+function requireDailyAuth(onSuccess){
+  const lastDate = localStorage.getItem("dailyAuthDate");
+  const ok = localStorage.getItem("dailyAuthOk");
+  const today = todayString();
+  if(lastDate===today && ok==="1"){
+    currentUserId = localStorage.getItem("currentUserId");
+    currentUserName = localStorage.getItem("currentUserName");
+    onSuccess && onSuccess();
+    return;
+  }
+  const pw = prompt("لطفاً رمز امروز را وارد کنید:");
+  if(users[pw]){
+    localStorage.setItem("dailyAuthDate", today);
+    localStorage.setItem("dailyAuthOk", "1");
+    localStorage.setItem("currentUserId", pw);
+    localStorage.setItem("currentUserName", users[pw]);
+    currentUserId = pw;
+    currentUserName = users[pw];
+    onSuccess && onSuccess();
+  } else { alert("رمز اشتباه است."); }
+}
+
+// ارسال پیام
+function sendMessage(){
+  const input = document.getElementById("msgInput");
+  const text = input.value.trim();
+  if(!text) return;
+  db.ref("messages").push({
+    userId: currentUserId,
+    userName: currentUserName,
+    text: text,
+    fileUrl: null,
+    fileName: null,
+    timestamp: Date.now(),
+    reactions: {}
+  });
+  input.value = "";
+}
+
+// آپلود فایل
+function uploadFile(e){
+  const file = e.target.files[0];
+  if(!file) return;
+  const ref = storage.ref("uploads/"+Date.now()+"_"+file.name);
+  ref.put(file).then(snapshot=>{
+    snapshot.ref.getDownloadURL().then(url=>{
+      db.ref("messages").push({
+        userId: currentUserId,
+        userName: currentUserName,
+        text: null,
+        fileUrl: url,
+        fileName: file.name,
+        timestamp: Date.now(),
+        reactions: {}
+      });
+    });
+  });
+}
+
+// نمایش پیام
+function addMessage(m,key){
+  const messagesDiv = document.getElementById("messages");
+  const div = document.createElement("div");
+  div.className = "message "+(m.userId===currentUserId?"self":"other");
+  div.dataset.key = key;
+
+  const userDiv = document.createElement("div");
+  userDiv.className = "msg-user"; userDiv.textContent = m.userName;
+  div.appendChild(userDiv);
+
+  if(m.text){ const t = document.createElement("div"); t.textContent = m.text; div.appendChild(t);}
+  if(m.fileUrl){
+    if(m.fileUrl.match(/.(jpg|jpeg|png|gif)$/i)){
+      const img = document.createElement("img"); img.src=m.fileUrl; img.style.maxWidth="200px"; img.style.borderRadius="10px"; div.appendChild(img);
+    } else {
+      const link = document.createElement("a"); link.href=m.fileUrl; link.textContent="📂 "+m.fileName; link.style.color="cyan"; link.target="_blank"; div.appendChild(link);
+    }
+  }
+
+  const timeDiv = document.createElement("div"); timeDiv.className="msg-time";
+  const d = new Date(m.timestamp); timeDiv.textContent=d.getHours().toString().padStart(2,'0')+":"+d.getMinutes().toString().padStart(2,'0');
+  div.appendChild(timeDiv);
+
+  const reactDiv = document.createElement("div"); reactDiv.className="reactions-div";
+  if(m.reactions){ Object.values(m.reactions).forEach(r=>{ const s=document.createElement("span"); s.textContent=r; s.style.marginRight="3px"; reactDiv.appendChild(s); }); }
+  div.appendChild(reactDiv);
+
+  messagesDiv.appendChild(div);
+  setTimeout(()=>div.classList.add("show"),50);
+  messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+// گوش دادن پیام‌ها
+db.ref("messages").on("child_added", snapshot=>{ addMessage(snapshot.val(), snapshot.key); });
+
+// شروع
+document.addEventListener("DOMContentLoaded", ()=>{
+  requireDailyAuth(()=>{ document.getElementById("chat").style.display="flex"; });
+});
+</script>
+</body>
+</html>
